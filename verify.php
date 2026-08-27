@@ -2,6 +2,14 @@
 session_start();
 require 'db.php';
 
+// ---- CSRF protection helpers ----
+function csrf_token() {
+    if (empty($_SESSION['csrf_token'])) {
+        $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+    }
+    return $_SESSION['csrf_token'];
+}
+
 // --- SECURITY FIREWALL ---
 // If the user hasn't successfully entered a password, kick them to auth.php
 if (!isset($_SESSION['temp_user'])) {
@@ -12,31 +20,41 @@ if (!isset($_SESSION['temp_user'])) {
 // Development Mode: Display OTP on screen for testing purposes
 $message = "<div class='alert info'>SECURITY CODE: <strong style='font-size: 1.2rem; letter-spacing: 2px;'>" . $_SESSION['otp'] . "</strong></div>";
 
-// --- VERIFICATION LOGIC ---
-if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['verify_btn'])) {
-    $entered_otp = $_POST['otp_code'];
-    
+// Lock the session out after 5 failed attempts (prevents brute-force guessing)
+if (isset($_SESSION['otp_attempts']) && $_SESSION['otp_attempts'] >= 5) {
+    $message = "<div class='alert error'>Too many failed attempts. Please log in again to generate a new code.</div>";
+} elseif ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['verify_btn'])) {
+    if (!isset($_POST['csrf_token']) || !hash_equals($_SESSION['csrf_token'], $_POST['csrf_token'])) {
+        http_response_code(403);
+        die("Invalid security token. Please go back, refresh the page and try again.");
+    }
+
+    $entered_otp = preg_replace('/\D+/', '', (string)$_POST['otp_code']); // digits only
+
     // Check if OTP expired (5 minutes)
-    if (time() > $_SESSION['otp_expires']) {
+    if (!isset($_SESSION['otp_expires']) || time() > $_SESSION['otp_expires']) {
         session_unset();
         session_destroy();
         header("Location: auth.php");
         exit();
-    } 
-    
-    // Check if OTP is correct
-    elseif ($entered_otp == $_SESSION['otp']) {
+    }
+
+    // Strict comparison: string-to-string (prevents numeric-type juggling bypass)
+    if ((string)$entered_otp === (string)$_SESSION['otp']) {
         // Verification Passed! Migrate temporary session to permanent session
+        session_regenerate_id(true);
+
         $user = $_SESSION['temp_user'];
         $_SESSION['user_id'] = $user['User_ID'];
         $_SESSION['name'] = $user['Name'];
         $_SESSION['role'] = $user['Role'];
-        
+
         // Destroy temporary data
         unset($_SESSION['temp_user']);
         unset($_SESSION['otp']);
         unset($_SESSION['otp_expires']);
-        
+        unset($_SESSION['otp_attempts']);
+
         // Route to the correct dashboard
         if ($_SESSION['role'] === 'Admin') {
             header("Location: admin_dashboard.php");
@@ -44,11 +62,15 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['verify_btn'])) {
             header("Location: dashboard.php");
         }
         exit();
-    } 
-    
-    // Invalid OTP
-    else {
-        $message = "<div class='alert error'>Invalid verification code. Please try again.</div>";
+    }
+
+    // Invalid OTP: count the failed attempt
+    $_SESSION['otp_attempts'] = (isset($_SESSION['otp_attempts']) ? $_SESSION['otp_attempts'] : 0) + 1;
+    $remaining = 5 - $_SESSION['otp_attempts'];
+    if ($remaining <= 0) {
+        $message = "<div class='alert error'>Too many failed attempts. Please log in again to generate a new code.</div>";
+    } else {
+        $message = "<div class='alert error'>Invalid verification code. Please try again. ($remaining attempt(s) remaining)</div>";
     }
 }
 ?>
@@ -139,8 +161,9 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['verify_btn'])) {
         <?= $message ?>
 
         <form action="verify.php" method="POST">
+            <input type="hidden" name="csrf_token" value="<?= csrf_token() ?>">
             <div class="form-group">
-                <input type="text" name="otp_code" maxlength="6" required autocomplete="off" autofocus>
+                <input type="text" name="otp_code" maxlength="6" pattern="[0-9]{6}" required autocomplete="off" autofocus>
             </div>
             <button type="submit" name="verify_btn" class="btn">Confirm Identity</button>
         </form>

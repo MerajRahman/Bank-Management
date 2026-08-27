@@ -2,25 +2,50 @@
 session_start();
 require 'db.php'; // Connect to MySQL
 
+// If already authenticated, send them straight to their dashboard
+// (avoids the confusing "am I logged out?" state after visiting the home page)
+if (isset($_SESSION['user_id']) && !isset($_POST['login']) && !isset($_POST['register'])) {
+    header("Location: " . ($_SESSION['role'] === 'Admin' ? 'admin_dashboard.php' : 'dashboard.php'));
+    exit();
+}
+
+// ---- CSRF protection helpers ----
+function csrf_token() {
+    if (empty($_SESSION['csrf_token'])) {
+        $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+    }
+    return $_SESSION['csrf_token'];
+}
+function csrf_field() {
+    return '<input type="hidden" name="csrf_token" value="' . csrf_token() . '">';
+}
+function csrf_check() {
+    if (!isset($_POST['csrf_token']) || !hash_equals($_SESSION['csrf_token'], $_POST['csrf_token'])) {
+        http_response_code(403);
+        die("Invalid security token. Please go back, refresh the page and try again.");
+    }
+}
+
 $message = '';
 
 // Handle Form Submissions
 if ($_SERVER['REQUEST_METHOD'] == 'POST') {
-    
+    csrf_check();
+
     // ==========================================
     // 1. REGISTRATION LOGIC & VALIDATION
     // ==========================================
     if (isset($_POST['register'])) {
-        
+
         // Sanitize inputs
-        $name = trim($conn->real_escape_string($_POST['reg_name']));
-        $email = trim($conn->real_escape_string($_POST['reg_email']));
-        $address = trim($conn->real_escape_string($_POST['reg_address']));
-        $contact = trim($conn->real_escape_string($_POST['reg_contact']));
-        
-        $raw_password = $_POST['reg_password'];
-        $confirm_password = $_POST['reg_password_confirm'];
-        
+        $name = trim($_POST['reg_name'] ?? '');
+        $email = trim($_POST['reg_email'] ?? '');
+        $address = trim($_POST['reg_address'] ?? '');
+        $contact = trim($_POST['reg_contact'] ?? '');
+
+        $raw_password = $_POST['reg_password'] ?? '';
+        $confirm_password = $_POST['reg_password_confirm'] ?? '';
+
         $errors = [];
 
         // VALIDATION: Name Check
@@ -32,12 +57,12 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
             $errors[] = "Invalid email format. Please include an '@' and a valid domain.";
         }
-        
+
         // VALIDATION: Contact Number Check (Strictly 11 digits)
         if (!preg_match("/^[0-9]{11}$/", $contact)) {
             $errors[] = "Contact number must be exactly 11 digits (e.g., 01712345678).";
         }
-        
+
         // VALIDATION: Address Check
         if (empty($address)) {
             $errors[] = "Address cannot be empty.";
@@ -46,22 +71,22 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         // ==========================================
         // STRONG PASSWORD VALIDATION
         // ==========================================
-        
+
         // 1. Check if passwords match
         if ($raw_password !== $confirm_password) {
             $errors[] = "Passwords do not match. Please try again.";
         }
-        
+
         // 2. Minimum Length
         if (strlen($raw_password) < 8) {
             $errors[] = "Password must be at least 8 characters long.";
         }
-        
+
         // 3. Must contain at least one uppercase letter (A-Z)
         if (!preg_match('/[A-Z]/', $raw_password)) {
             $errors[] = "Password must contain at least one uppercase letter.";
         }
-        
+
         // 4. Must contain at least one special character
         if (!preg_match('/[^a-zA-Z0-9]/', $raw_password)) {
             $errors[] = "Password must contain at least one special character (e.g., @, #, $, %).";
@@ -73,39 +98,55 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             $message = "<div class='p-3 mb-5 rounded-lg text-sm font-bold text-left bg-danger/20 border border-danger text-[#ff8a80]'>$error_string</div>";
         } else {
             // NO ERRORS: Proceed to Database
-            $password_hash = password_hash($raw_password, PASSWORD_BCRYPT); 
-            
-            $check = $conn->query("SELECT * FROM Users WHERE Email='$email'");
-            if ($check->num_rows > 0) {
+            $password_hash = password_hash($raw_password, PASSWORD_BCRYPT);
+
+            $check = $conn->prepare("SELECT User_ID FROM Users WHERE Email = ?");
+            $check->bind_param("s", $email);
+            $check->execute();
+            $check->store_result();
+            if ($check->errno) {
+                $message = "<div class='p-3 mb-5 rounded-lg text-sm font-bold text-center bg-danger/20 border border-danger text-[#ff8a80]'>Database Error.</div>";
+            } elseif ($check->num_rows > 0) {
                 $message = "<div class='p-3 mb-5 rounded-lg text-sm font-bold text-center bg-danger/20 border border-danger text-[#ff8a80]'>Error: Email is already registered.</div>";
             } else {
-                $sql = "INSERT INTO Users (Name, Email, Phone, Address, Password_Hash, Role) VALUES ('$name', '$email', '$contact', '$address', '$password_hash', 'Customer')";
-                if ($conn->query($sql) === TRUE) {
+                $insert = $conn->prepare("INSERT INTO Users (Name, Email, Phone, Address, Password_Hash, Role) VALUES (?, ?, ?, ?, ?, 'Customer')");
+                $insert->bind_param("sssss", $name, $email, $contact, $address, $password_hash);
+                if ($insert->execute()) {
                     $message = "<div class='p-3 mb-5 rounded-lg text-sm font-bold text-center bg-secondary/20 border border-secondary text-[#69f0ae]'>Account created successfully! You can now login.</div>";
                 } else {
                     $message = "<div class='p-3 mb-5 rounded-lg text-sm font-bold text-center bg-danger/20 border border-danger text-[#ff8a80]'>Database Error.</div>";
                 }
+                $insert->close();
             }
+            $check->close();
         }
-    } 
-    
+    }
+
     // ==========================================
     // 2. LOGIN LOGIC
     // ==========================================
     elseif (isset($_POST['login'])) {
-        $email = trim($conn->real_escape_string($_POST['login_email']));
-        $password = $_POST['login_password'];
+        $email = trim($_POST['login_email'] ?? '');
+        $password = $_POST['login_password'] ?? '';
 
-        $sql = "SELECT * FROM Users WHERE Email = '$email'";
-        $result = $conn->query($sql);
+        $sql = $conn->prepare("SELECT * FROM Users WHERE Email = ?");
+        $sql->bind_param("s", $email);
+        $sql->execute();
+        $result = $sql->get_result();
 
-        if ($result->num_rows > 0) {
+        if ($result === false) {
+            $message = "<div class='p-3 mb-5 rounded-lg text-sm font-bold text-center bg-danger/20 border border-danger text-[#ff8a80]'>Database Error.</div>";
+        } elseif ($result->num_rows > 0) {
             $user = $result->fetch_assoc();
-            
+
             if (password_verify($password, $user['Password_Hash'])) {
+                // Session hardening: prevent session fixation
+                session_regenerate_id(true);
+
                 $_SESSION['temp_user'] = $user;
                 $_SESSION['otp'] = rand(100000, 999999);
-                $_SESSION['otp_expires'] = time() + 300; 
+                $_SESSION['otp_expires'] = time() + 300;
+                $_SESSION['otp_attempts'] = 0;
                 header("Location: verify.php");
                 exit();
             } else {
@@ -114,6 +155,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         } else {
             $message = "<div class='p-3 mb-5 rounded-lg text-sm font-bold text-center bg-danger/20 border border-danger text-[#ff8a80]'>User not found.</div>";
         }
+        $sql->close();
     }
 }
 ?>
@@ -141,6 +183,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         <div id="login-form">
             <h2 class="mb-5 font-semibold text-xl">System Login</h2>
             <form action="auth.php" method="POST">
+                <?= csrf_field() ?>
                 <div class="mb-5 text-left">
                     <label class="block mb-2 text-sm text-white/80">Email Address</label>
                     <input type="email" name="login_email" required placeholder="Enter your email" 
@@ -160,7 +203,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         <div id="register-form" class="hidden">
             <h2 class="mb-5 font-semibold text-xl">Open New Account</h2>
             <form action="auth.php" method="POST">
-                
+                <?= csrf_field() ?>
                 <div class="mb-4 text-left">
                     <label class="block mb-1 text-sm text-white/80">Full Name</label>
                     <input type="text" name="reg_name" required minlength="3" placeholder="As per NID" 

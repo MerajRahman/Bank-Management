@@ -1,3 +1,9 @@
+<?php
+session_start();
+$logged_in = isset($_SESSION['user_id']);
+$role = isset($_SESSION['role']) ? $_SESSION['role'] : '';
+$dash_url = ($role === 'Admin') ? 'admin_dashboard.php' : 'dashboard.php';
+?>
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -110,9 +116,15 @@
             <li><a href="#contact">Contact</a></li>
         </ul>
         <div class="auth-buttons">
-            <button class="btn" style="background: transparent; color: var(--primary); border: none; text-decoration: underline;" onclick="window.location.href='auth.php'">Admin Login</button>
-            <button class="btn btn-outline" onclick="window.location.href='auth.php'">Customer Login</button>
-            <button class="btn btn-solid" onclick="window.location.href='auth.php'">Open Account</button>
+            <?php if ($logged_in): ?>
+                <span style="align-self: center; font-weight: 600; color: var(--primary);">Welcome, <?php echo htmlspecialchars($_SESSION['name']); ?></span>
+                <button class="btn btn-solid" onclick="window.location.href='<?= $dash_url ?>'">My Dashboard</button>
+                <button class="btn" style="background: var(--danger, #e25950); color: white; border: none;" onclick="window.location.href='logout.php'">Logout</button>
+            <?php else: ?>
+                <button class="btn" style="background: transparent; color: var(--primary); border: none; text-decoration: underline;" onclick="window.location.href='auth.php'">Admin Login</button>
+                <button class="btn btn-outline" onclick="window.location.href='auth.php'">Customer Login</button>
+                <button class="btn btn-solid" onclick="window.location.href='auth.php'">Open Account</button>
+            <?php endif; ?>
         </div>
     </header>
 
@@ -121,8 +133,13 @@
         <h1>Secure. Fast. Reliable.</h1>
         <p>Experience next-generation digital banking. Manage your finances, transfer funds instantly, and track your history with our robust, ACID-compliant platform.</p>
         <div class="btn-group">
-            <button class="btn btn-solid" onclick="window.location.href='auth.php'">Open Your Account</button>
-            <button class="btn btn-white" onclick="window.location.href='#services'">Explore Services</button>
+            <?php if ($logged_in): ?>
+                <button class="btn btn-solid" onclick="window.location.href='<?= $dash_url ?>'">Go to My Dashboard</button>
+                <button class="btn btn-accent" onclick="window.location.href='apply.php'">Request a Card or Loan</button>
+            <?php else: ?>
+                <button class="btn btn-solid" onclick="window.location.href='auth.php'">Open Your Account</button>
+                <button class="btn btn-white" onclick="window.location.href='#services'">Explore Services</button>
+            <?php endif; ?>
         </div>
     </section>
 
@@ -144,7 +161,7 @@
                 <div class="card-body">
                     <h3>Savings & Deposit Accounts</h3>
                     <p>Grow your wealth with competitive interest rates and flexible savings plans designed for your future.</p>
-                    <button class="btn btn-outline" onclick="window.location.href='auth.php'">Open Savings Account</button>
+                    <button class="btn btn-outline" onclick="window.location.href='apply.php?type=card'">Request a Card</button>
                 </div>
             </div>
             <div class="card">
@@ -152,7 +169,7 @@
                 <div class="card-body">
                     <h3>Digital Cards & Payments</h3>
                     <p>Pay securely with debit and credit cards, QR payments, and seamless online transactions anywhere in the world.</p>
-                    <button class="btn btn-outline" onclick="window.location.href='auth.php'">Apply for a Card</button>
+                    <button class="btn btn-outline" onclick="window.location.href='apply.php?type=card'">Apply for a Card</button>
                 </div>
             </div>
             <div class="card">
@@ -160,7 +177,7 @@
                 <div class="card-body">
                     <h3>Loans & Financial Advisory</h3>
                     <p>Get personal, home, and business loans with fast approvals and expert guidance from our financial advisors.</p>
-                    <button class="btn btn-outline" onclick="window.location.href='auth.php'">Talk to an Advisor</button>
+                    <button class="btn btn-outline" onclick="window.location.href='apply.php?type=loan'">Apply for a Loan</button>
                 </div>
             </div>
         </div>
