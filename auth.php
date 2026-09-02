@@ -23,12 +23,12 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         
         $errors = [];
 
-        // VALIDATION: Name Check
+        
         if (strlen($name) < 3) {
             $errors[] = "Full Name must be at least 3 characters long.";
         }
 
-        // VALIDATION: Strict Email Check
+        
         if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
             $errors[] = "Invalid email format. Please include an '@' and a valid domain.";
         }
@@ -38,7 +38,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             $errors[] = "Contact number must be exactly 11 digits (e.g., 01712345678).";
         }
         
-        // VALIDATION: Address Check
+        
         if (empty($address)) {
             $errors[] = "Address cannot be empty.";
         }
